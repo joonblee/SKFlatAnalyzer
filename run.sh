@@ -38,6 +38,7 @@ top_pt_reweight="${TOP_PT_REWEIGHT:-false}"
 dry_run=false
 job_memory=""
 puid_masses=""
+puid_skim=false
 print_usage() {
   cat <<'HELP'
 Usage: source run.sh [options]     (bash run.sh also works)
@@ -50,6 +51,7 @@ Usage: source run.sh [options]     (bash run.sh also works)
   --cutflow                      Submit all signal masses from pre-skim inputs
   --jet-veto-map-study           Submit paired map on/off for DY MC
   --puid-study                   Submit paired loose PUID on/off for signal, top and DY MC
+  --puid-skim                    Use NIsoMuon skim inputs and tag the PUID output as puid_massbins
   --puid-masses LIST             Restrict the PUID signal study to these comma-separated masses
   --memory MIB                   Set the Condor memory request per job
   --dry-run                      Print commands without building/submitting
@@ -75,6 +77,7 @@ while (( $# )); do
     cutflow|--cutflow) flag_selection="Cutflow"; shift ;;
     --jet-veto-map-study) flag_selection="JetVetoMapStudy"; shift ;;
     --puid-study) flag_selection="PileupJetIDStudy"; shift ;;
+    --puid-skim) puid_skim=true; shift ;;
     --puid-masses)
       if [[ ! "${2:-}" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
         echo "[ERROR] --puid-masses requires comma-separated integer masses" >&2
@@ -135,8 +138,8 @@ for selection in "${selections[@]}"; do
 done
 if (( ${#Eras[@]} == 0 || ${#flags[@]} == 0 )); then echo "[ERROR] Empty era/mode selection" >&2; exit 2; fi
 
-if [[ -n "$puid_masses" && " ${flags[*]} " != *" PileupJetIDStudy "* ]]; then
-  echo "[ERROR] --puid-masses requires --puid-study" >&2
+if [[ ( -n "$puid_masses" || "$puid_skim" == true ) && " ${flags[*]} " != *" PileupJetIDStudy "* ]]; then
+  echo "[ERROR] --puid-masses and --puid-skim require --puid-study" >&2
   exit 2
 fi
 
@@ -160,7 +163,7 @@ if [[ " ${flags[*]} " == *" PileupJetIDStudy "* ]]; then
         if (masses == "" || mass in keep) print $1
       }
     ' "$signalset"
-    awk '/^(TT(JJ|LJ|LL)_powheg|DYJets(10to50)?)([[:space:]]|$)|^SingleTop_/ {print $1}' "$mcset"
+    awk '/^(TT(JJ|LJ|LL)_powheg|DYJets(10to50)?(_MG)?)([[:space:]]|$)|^SingleTop_/ {print $1}' "$mcset"
   )
   if (( ${#puid_samples[@]} == 0 )); then
     echo "[ERROR] Empty PUID study sample list" >&2
@@ -250,11 +253,16 @@ for trig in "${TriggerSets[@]}"; do
         continue
       fi
       if [[ "$flag" == "PileupJetIDStudy" ]]; then
+        puid_log="log/submit_${era}_PileupJetIDStudy.log"
+        if $puid_skim; then
+          cmd_common+=(--skim "$skim" --tagoutput puid_massbins)
+          puid_log="log/submit_${era}_PileupJetIDStudy_skim_massbins.log"
+        fi
         if $dry_run; then
           printf '[dry-run] %s PUID samples: %s\n' "$era" "${puid_samples[*]}"
           submit_job "" "${cmd_common[@]}" --userflags PileupJetIDStudy -l '<generated-PUID-sample-list>'
         else
-          submit_job "log/submit_${era}_PileupJetIDStudy.log" "${cmd_common[@]}" \
+          submit_job "$puid_log" "${cmd_common[@]}" \
             --userflags PileupJetIDStudy "${extra_args[@]}" -l <(printf '%s\n' "${puid_samples[@]}")
           disown -a
         fi

@@ -498,6 +498,7 @@ void NIsoMuon::executeEvent() {
       throw std::runtime_error("PileupJetIDStudy requires aligned reco-jet, PUID and GenJet match branches");
     }
     FillHist("PileupJetID/Processed", 0., 1., 1, -0.5, 0.5);
+    FillHist("PileupJetID/ProcessedMassBins", 0., 1., 1, -0.5, 0.5);
   }
   AllMuons = JBGetAllMuons();
   AllJets = GetAllJets();
@@ -1332,6 +1333,12 @@ void NIsoMuon::NIsoDimuon(
         FillHist(counts, 1., unmatched, 4, -0.5, 3.5);
         FillHist(counts, 2., weight * total, 4, -0.5, 3.5);
         FillHist(counts, 3., weight * unmatched, 4, -0.5, 3.5);
+        // Use the yield histogram's mass binning and the inclusive counter's categories.
+        const TString byMass = prefix + "_MatchingVsMass";
+        FillHist(byMass, dimuonMass, 0., total, 7500, 0., 150., 4, -0.5, 3.5);
+        FillHist(byMass, dimuonMass, 1., unmatched, 7500, 0., 150., 4, -0.5, 3.5);
+        FillHist(byMass, dimuonMass, 2., weight * total, 7500, 0., 150., 4, -0.5, 3.5);
+        FillHist(byMass, dimuonMass, 3., weight * unmatched, 7500, 0., 150., 4, -0.5, 3.5);
       }
     }
     return;
