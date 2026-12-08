@@ -37,6 +37,7 @@ flag_selection="nominal"
 top_pt_reweight="${TOP_PT_REWEIGHT:-false}"
 dry_run=false
 job_memory=""
+puid_masses=""
 print_usage() {
   cat <<'HELP'
 Usage: source run.sh [options]     (bash run.sh also works)
@@ -48,6 +49,8 @@ Usage: source run.sh [options]     (bash run.sh also works)
   --no-top-pt-reweight            Explicitly disable the study
   --cutflow                      Submit all signal masses from pre-skim inputs
   --jet-veto-map-study           Submit paired map on/off for DY MC
+  --puid-study                   Submit paired loose PUID on/off for signal, top and DY MC
+  --puid-masses LIST             Restrict the PUID signal study to these comma-separated masses
   --memory MIB                   Set the Condor memory request per job
   --dry-run                      Print commands without building/submitting
   -h, --help
@@ -71,6 +74,14 @@ while (( $# )); do
     --no-top-pt-reweight) top_pt_reweight=false; shift ;;
     cutflow|--cutflow) flag_selection="Cutflow"; shift ;;
     --jet-veto-map-study) flag_selection="JetVetoMapStudy"; shift ;;
+    --puid-study) flag_selection="PileupJetIDStudy"; shift ;;
+    --puid-masses)
+      if [[ ! "${2:-}" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+        echo "[ERROR] --puid-masses requires comma-separated integer masses" >&2
+        exit 2
+      fi
+      puid_masses="$2"
+      shift 2 ;;
     --memory)
       if [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
         echo "[ERROR] --memory requires a positive integer in MiB" >&2
@@ -107,7 +118,7 @@ for selection in "${selections[@]}"; do
     nominal|Nominal) expanded=("") ;;
     all) expanded=("" "RunSyst" "RunXSecSyst") ;;
     cutflow) expanded=("Cutflow") ;;
-    Cutflow|JetVetoMapStudy|RunSyst|RunXSecSyst|MuonIDEfficiency|TriggerEfficiency|ConvenerStudy|DYValidationDRStudy) expanded=("$selection") ;;
+    Cutflow|JetVetoMapStudy|PileupJetIDStudy|RunSyst|RunXSecSyst|MuonIDEfficiency|TriggerEfficiency|ConvenerStudy|DYValidationDRStudy) expanded=("$selection") ;;
     *) echo "[ERROR] Unknown flag: $selection" >&2; exit 2 ;;
   esac
   for flag in "${expanded[@]}"; do
@@ -123,6 +134,39 @@ for selection in "${selections[@]}"; do
   done
 done
 if (( ${#Eras[@]} == 0 || ${#flags[@]} == 0 )); then echo "[ERROR] Empty era/mode selection" >&2; exit 2; fi
+
+if [[ -n "$puid_masses" && " ${flags[*]} " != *" PileupJetIDStudy "* ]]; then
+  echo "[ERROR] --puid-masses requires --puid-study" >&2
+  exit 2
+fi
+
+if [[ " ${flags[*]} " == *" PileupJetIDStudy "* ]]; then
+  if [[ ! -s "$signalset" || ! -s "$mcset" ]]; then
+    echo "[ERROR] Missing PUID study sample lists: $signalset or $mcset" >&2
+    exit 2
+  fi
+  IFS=',' read -r -a puid_mass_list <<< "$puid_masses"
+  for mass in "${puid_mass_list[@]}"; do
+    if ! grep -q "^Zp_M-${mass}_" "$signalset"; then
+      echo "[ERROR] PUID signal mass $mass is absent from $signalset" >&2
+      exit 2
+    fi
+  done
+  mapfile -t puid_samples < <(
+    awk -v masses="$puid_masses" '
+      BEGIN { n = split(masses, items, ","); for (i = 1; i <= n; ++i) keep[items[i]] = 1 }
+      /^Zp_M-[0-9]+_/ {
+        split($1, parts, "_"); mass = substr(parts[2], 3)
+        if (masses == "" || mass in keep) print $1
+      }
+    ' "$signalset"
+    awk '/^(TT(JJ|LJ|LL)_powheg|DYJets(10to50)?)([[:space:]]|$)|^SingleTop_/ {print $1}' "$mcset"
+  )
+  if (( ${#puid_samples[@]} == 0 )); then
+    echo "[ERROR] Empty PUID study sample list" >&2
+    exit 2
+  fi
+fi
 
 submit_job() {
   local logfile="$1"
@@ -203,6 +247,17 @@ for trig in "${TriggerSets[@]}"; do
             --userflags JetVetoMapStudy "${extra_args[@]}" -i "$dy_sample"
         done
         disown -a
+        continue
+      fi
+      if [[ "$flag" == "PileupJetIDStudy" ]]; then
+        if $dry_run; then
+          printf '[dry-run] %s PUID samples: %s\n' "$era" "${puid_samples[*]}"
+          submit_job "" "${cmd_common[@]}" --userflags PileupJetIDStudy -l '<generated-PUID-sample-list>'
+        else
+          submit_job "log/submit_${era}_PileupJetIDStudy.log" "${cmd_common[@]}" \
+            --userflags PileupJetIDStudy "${extra_args[@]}" -l <(printf '%s\n' "${puid_samples[@]}")
+          disown -a
+        fi
         continue
       fi
       if $UseSkim; then

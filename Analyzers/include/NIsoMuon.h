@@ -35,6 +35,7 @@ public:
   bool RunSyst, RunXSecSyst;
   bool RunCutflow = false;
   bool RunJetVetoStudy = false;
+  bool RunPileupJetIDStudy = false;
   bool RunConvenerStudy, RunDYValidationDRStudy;
   bool MCAnalysis;
 

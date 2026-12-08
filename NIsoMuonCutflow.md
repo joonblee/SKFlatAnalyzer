@@ -61,3 +61,45 @@ The mass spectra are `JetVetoMap/BJet_on`, `JetVetoMap/BJet_off`,
 slices within each era before computing the absolute yield and on/off ratio.
 For Run-level yield per luminosity, divide the sum of the era yields by the
 sum of their luminosities.
+
+## Run 2 pileup jet ID study
+
+Run from the repository root after the usual SKFlatAnalyzer setup.
+
+```bash
+bash run.sh --era 2018 --puid-study --puid-masses 12,40,70 --dry-run
+bash run.sh --era Run2 --puid-study --puid-masses 12,40,70
+python3 script/collect_puid_study.py \
+  --base "/data6/Users/$USER/SKOutput/Run2UL_v3_Run3_v13/NIsoMuon/PileupJetIDStudy" \
+  --masses 12,40,70 --output puid_study.csv
+```
+
+Omit `--puid-masses` at submission and `--masses` at collection to use all signal
+masses. The study uses pre-skim Run 2 signal, top and nominal DY MC. Its merged
+outputs are separated from nominal production. On TAMSA the study uses the
+fixed Run 2 output campaign. The collector requires merged files for every
+listed sample and era in the requested selection.
+
+The same events enter the baseline and loose-PUID selection. The loose
+selection removes failing analysis jets with JEC-corrected pT below 50 GeV
+before building the dimuon candidate, selecting the DeepJet tag jet and
+evaluating the light-jet veto and its weight. This comparison uses the
+stored PUID discriminator and the existing Run 2 loose thresholds.
+
+`PileupJetID/<sign>_<category>_{Off,Loose}` stores the paired dimuon mass
+spectra. The CSV integrates 11–80 GeV by default. Use `--window LOW HIGH`
+for a yield comparison in another window on the 0.02 GeV histogram edges.
+The MC statistical errors describe each yield separately.
+
+The baseline matching counters always use the 11–80 GeV mass range and the
+nominal analysis jet pT between 30 and 50 GeV. In OS BJet they count the
+selected independent tag jet. In OS LightJet they count all jets entering
+the Method-1a weight. The four bins of `PileupJetID/OS_<category>_Matching`
+contain the jet count, unmatched count, weighted jet count and weighted
+unmatched count. The stored GenJet match uses the SKFlatMaker JER criterion
+of delta R below 0.2 and absolute pT difference within three JER resolutions.
+
+The loose branch is a selection-only MC diagnostic. A scale-factor-corrected
+comparison and a blinded expected-limit comparison require PUID scale
+factors and phase-space efficiencies, with corresponding control-region
+inputs and background templates.

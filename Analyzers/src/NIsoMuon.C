@@ -42,10 +42,10 @@ double ClampSFPt(double pt, double low, double high) {
 
 bool PassLoosePileupJetID(
   const Jet& jet,
-  int dataYear
+  int dataYear,
+  double pt
 ) {
 
-  const double pt = jet.Pt();
   const double absEta = std::fabs(jet.Eta());
 
   // JetVetoMap probe prescription:
@@ -191,6 +191,13 @@ void NIsoMuon::initializeAnalyzer() {
   RunXSecSyst = HasFlag("RunXSecSyst");
   RunCutflow = HasFlag("Cutflow");
   RunJetVetoStudy = HasFlag("JetVetoMapStudy");
+  RunPileupJetIDStudy = HasFlag("PileupJetIDStudy");
+  if (RunPileupJetIDStudy &&
+      (IsDATA || RunCutflow || RunJetVetoStudy || RunSyst || RunXSecSyst ||
+       HasFlag("TopPtReweight") || analysisMode != AnalysisMode::NIsoDimuon ||
+       HasFlag("ConvenerStudy") || HasFlag("DYValidationDRStudy"))) {
+    throw std::runtime_error("PileupJetIDStudy requires a separate nominal MC job");
+  }
   if ((RunCutflow || RunJetVetoStudy) &&
       (IsDATA || RunSyst || RunXSecSyst || (RunCutflow && RunJetVetoStudy) ||
        HasFlag("MuonIDEfficiency") || HasFlag("TriggerEfficiency") ||
@@ -482,6 +489,16 @@ void NIsoMuon::FillFiducialReco(double dimuonMass, double weight, double lumi) {
 
 void NIsoMuon::executeEvent() {
 
+  if (RunPileupJetIDStudy) {
+    if (!jet_pt || !jet_PileupJetId || !jet_GenHFHadronMatcher_flavour ||
+        !jet_GenHFHadronMatcher_origin ||
+        jet_PileupJetId->size() != jet_pt->size() ||
+        jet_GenHFHadronMatcher_flavour->size() != jet_pt->size() ||
+        jet_GenHFHadronMatcher_origin->size() != jet_pt->size()) {
+      throw std::runtime_error("PileupJetIDStudy requires aligned reco-jet, PUID and GenJet match branches");
+    }
+    FillHist("PileupJetID/Processed", 0., 1., 1, -0.5, 0.5);
+  }
   AllMuons = JBGetAllMuons();
   AllJets = GetAllJets();
   AllFatJets = GetAllFatJets();
@@ -533,7 +550,7 @@ void NIsoMuon::executeEvent() {
     if( jet.Pt() < 15.0 || std::fabs(jet.Eta()) > 5.0 || !jet.PassID("tight") || (jet.chargedEmFraction() + jet.neutralEmFraction()) >= 0.9 )
       checkVetoMap = false;
     // Exact logical form: (pT > 50 GeV) OR (passes Loose Pileup Jet ID).
-    if( jet.Pt() <= 50.0 && !PassLoosePileupJetID(jet, DataYear) )
+    if( jet.Pt() <= 50.0 && !PassLoosePileupJetID(jet, DataYear, jet.Pt()) )
       checkVetoMap = false;
 
     if(checkVetoMap) {
@@ -638,6 +655,11 @@ void NIsoMuon::executeEvent() {
           JBparam.SystName = "";
           executeEventFromParameter(param, JBparam);
 
+          if (RunPileupJetIDStudy) {
+            JBparam.SystName = "_PUIDLoose";
+            executeEventFromParameter(param, JBparam);
+            continue;
+          }
           if (RunJetVetoStudy && JBparam.DileptonSign == "OS") {
             AllJets.swap(cleanedJets);
             JBparam.SystName = "_JetVetoMapOff";
@@ -773,6 +795,22 @@ void NIsoMuon::executeEventFromParameter(
 
   vector<Jet> alljets =
     SelectJets(thisJets, param.Jet_ID, kJetPtMin, kJetEtaMax);
+
+  if (RunPileupJetIDStudy && JBparam.SystName == "_PUIDLoose") {
+    // Apply the loose WP to the selected jets below 50 GeV in JEC pT.
+    // Subsequent candidate selection, vetoes and weights use this collection.
+    alljets.erase(
+      std::remove_if(alljets.begin(), alljets.end(), [this](const Jet& jet) {
+        const double pt = jet.JECPt();
+        if (pt >= 50.) return false;
+        if (!std::isfinite(jet.PileupJetId()) || jet.PileupJetId() == -999.) {
+          throw std::runtime_error("Missing pileup jet ID discriminator for a selected jet");
+        }
+        return !PassLoosePileupJetID(jet, DataYear, pt);
+      }),
+      alljets.end()
+    );
+  }
 
   if (RunCutflow && JBparam.DileptonSign == "OS" && JBparam.BTagName == "BJet") {
     FillRecoCutflow(1);
@@ -1265,6 +1303,39 @@ void NIsoMuon::NIsoDimuon(
 
   const bool outsideUpsilon =
     dimuonMass < 9. || dimuonMass > 11.;
+
+  if (RunPileupJetIDStudy) {
+    const bool loose = JBparam.SystName == "_PUIDLoose";
+    const TString prefix = "PileupJetID/" + JBparam.DileptonSign + "_" + JBparam.BTagName;
+    if (JBparam.DileptonSign == "SS" || JBparam.BTagName == "LightJet" || outsideUpsilon) {
+      FillHist(prefix + (loose ? "_Loose" : "_Off"), dimuonMass, weight, 7500, 0., 150.);
+    }
+
+    if (!loose && JBparam.DileptonSign == "OS" && dimuonMass > 11. && dimuonMass < 80.) {
+      unsigned int total = 0;
+      unsigned int unmatched = 0;
+      const auto count = [&](const Jet& jet) {
+        if (jet.Pt() > kJetPtMin && jet.Pt() < 50.) {
+          ++total;
+          if (!jet.IsGenMatched()) ++unmatched;
+        }
+      };
+      if (JBparam.BTagName == "BJet") {
+        count(selectedJets.at(1));
+      } else {
+        for (const auto& jet : alljets) count(jet);
+      }
+
+      if (total != 0) {
+        const TString counts = prefix + "_Matching";
+        FillHist(counts, 0., total, 4, -0.5, 3.5);
+        FillHist(counts, 1., unmatched, 4, -0.5, 3.5);
+        FillHist(counts, 2., weight * total, 4, -0.5, 3.5);
+        FillHist(counts, 3., weight * unmatched, 4, -0.5, 3.5);
+      }
+    }
+    return;
+  }
 
   if(
     JBparam.DileptonSign == "SS" ||

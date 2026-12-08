@@ -30,6 +30,9 @@ public:
   inline int chargedMultiplicity() const { return j_chargedMultiplicity; }
   inline int neutralMultiplicity() const { return j_neutralMultiplicity; }
   // -------------------- //
+  void SetJECPt(double pt) { j_JECPt = pt; }
+  double JECPt() const { return j_JECPt; }
+
   void SetPileupJetId(double v);
   inline double PileupJetId() const { return j_PileupJetId; }
 
@@ -81,6 +84,7 @@ private:
   double j_muonEnergyFraction;
   int j_chargedMultiplicity;
   int j_neutralMultiplicity;
+  double j_JECPt = 0.; //! JEC-corrected pT before JER smearing
   double j_PileupJetId;
   double j_En_up;
   double j_En_down;
