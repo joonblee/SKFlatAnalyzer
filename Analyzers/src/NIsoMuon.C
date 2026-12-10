@@ -201,6 +201,13 @@ void NIsoMuon::initializeAnalyzer() {
   RunXSecSyst = HasFlag("RunXSecSyst");
   RunCutflow = HasFlag("Cutflow");
   RunJetVetoStudy = HasFlag("JetVetoMapStudy");
+  runNoiseFilterEfficiency = HasFlag("NoiseFilterEfficiency");
+  if (runNoiseFilterEfficiency) {
+    if (IsDATA || Userflags.size() != 1 || !MCSample.BeginsWith("Zp_M-"))
+      throw std::runtime_error("NoiseFilterEfficiency requires standalone signal MC");
+    FillHist("NoiseFilterEfficiency/Counts", 0., 0., 2, -0.5, 1.5);
+    return;
+  }
   runJMEReview = HasFlag("JMEReview");
   if (runJMEReview) {
     if (Userflags.size() != 1) throw std::runtime_error("Use JMEReview on its own");
@@ -516,6 +523,11 @@ void NIsoMuon::FillReviewCandidate(const TString &region, const TString &state,
 }
 
 void NIsoMuon::executeEvent() {
+  if (runNoiseFilterEfficiency) {
+    FillHist("NoiseFilterEfficiency/Counts", 0., 1., 2, -0.5, 1.5);
+    if (PassMETFilter()) FillHist("NoiseFilterEfficiency/Counts", 1., 1., 2, -0.5, 1.5);
+    return;
+  }
 
   AllMuons = JBGetAllMuons();
   AllJets = GetAllJets();

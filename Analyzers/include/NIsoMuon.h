@@ -36,6 +36,7 @@ public:
   bool RunCutflow = false;
   bool RunJetVetoStudy = false;
   bool runJMEReview = false;
+  bool runNoiseFilterEfficiency = false;
   vector<Jet> reviewCandidateJets;  // Used only for the 2016 map-key comparison.
   void FillReviewCandidate(const TString &region, const TString &state,
                            const Jet &dimuon, const Jet *tag, double weight, bool probe);

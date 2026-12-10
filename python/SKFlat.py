@@ -104,6 +104,7 @@ OutputDirectoryFlags = [
   "Cutflow",
   "JetVetoMapStudy",
   "JMEReview",
+  "NoiseFilterEfficiency",
   "Run3",
 ]
 
@@ -248,6 +249,10 @@ if args.InputSampleList != "":
     if "#" in line:
       continue
     line = line.strip('\n')
+    if OutputModeFlag == "NoiseFilterEfficiency" and not line.strip().startswith(
+      ("Zp_M-12_", "Zp_M-40_", "Zp_M-70_")
+    ):
+      continue
     if OutputModeFlag == "JMEReview":
       line = line.strip()
       if not line or (line.startswith("DYJets") and line.endswith("_MG")) or line == "TTLL_powheg_ext1":
@@ -305,7 +310,7 @@ if TopPtReweightOutput:
 if OutputModeFlag != "":
   MasterJobName += "_"+OutputModeFlag
 
-if OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "JMEReview"):
+if OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "JMEReview", "NoiseFilterEfficiency"):
   # Every launcher owns its macros, HTCondor logs and job-indexed ROOT outputs.
   os.makedirs(SKFlatRunlogDir, exist_ok=True)
   MasterJobDir = tempfile.mkdtemp(
@@ -688,7 +693,7 @@ if args.no_exec:
 FinalOutputPath = args.Outputdir
 if (IsTAMSA and args.Analyzer == "NIsoMuon"
     and args.Era in ("2016preVFP", "2016postVFP", "2017", "2018")
-    and OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "JMEReview")):
+    and OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "JMEReview", "NoiseFilterEfficiency")):
   if args.Outputdir or SKFlatOutputV != DEFAULT_OUTPUT_CAMPAIGN:
     print("[SKFlat.py] Using the fixed Run 2 study output directory on TAMSA.")
   FinalOutputPath = os.path.join(
