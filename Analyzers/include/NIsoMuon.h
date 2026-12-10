@@ -35,6 +35,11 @@ public:
   bool RunSyst, RunXSecSyst;
   bool RunCutflow = false;
   bool RunJetVetoStudy = false;
+  bool runJMEReview = false;
+  vector<Jet> reviewCandidateJets;  // Used only for the 2016 map-key comparison.
+  void FillReviewCandidate(const TString &region, const TString &state,
+                           const Jet &dimuon, const Jet *tag, double weight, bool probe);
+
   bool RunConvenerStudy, RunDYValidationDRStudy;
   bool MCAnalysis;
 

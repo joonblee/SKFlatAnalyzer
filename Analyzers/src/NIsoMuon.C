@@ -153,6 +153,16 @@ bool SameJet(const Jet &a, const Jet &b) {
          std::fabs(a.Pt() - b.Pt()) < 1.0e-6;
 }
 
+bool IsVetoProbe(const Jet &jet, const vector<Muon> &muons, int year) {
+  if (jet.Pt() < 15. || std::fabs(jet.Eta()) > 5. || !jet.PassID("tight") ||
+      jet.chargedEmFraction() + jet.neutralEmFraction() >= 0.9 ||
+      (jet.Pt() <= 50. && !PassLoosePileupJetID(jet, year))) return false;
+  for (const auto &muon : muons) {
+    if (jet.DeltaR(muon) < 0.2) return false;
+  }
+  return true;
+}
+
 } // namespace
 
 
@@ -191,6 +201,11 @@ void NIsoMuon::initializeAnalyzer() {
   RunXSecSyst = HasFlag("RunXSecSyst");
   RunCutflow = HasFlag("Cutflow");
   RunJetVetoStudy = HasFlag("JetVetoMapStudy");
+  runJMEReview = HasFlag("JMEReview");
+  if (runJMEReview) {
+    if (Userflags.size() != 1) throw std::runtime_error("Use JMEReview on its own");
+    FillHist("JMEReview/sample", IsDATA ? 0. : 1., 1., 2, -0.5, 1.5);
+  }
   if ((RunCutflow || RunJetVetoStudy) &&
       (IsDATA || RunSyst || RunXSecSyst || (RunCutflow && RunJetVetoStudy) ||
        HasFlag("MuonIDEfficiency") || HasFlag("TriggerEfficiency") ||
@@ -480,6 +495,26 @@ void NIsoMuon::FillFiducialReco(double dimuonMass, double weight, double lumi) {
            dimuonMass, weight, 7500, 0., 150.);
 }
 
+void NIsoMuon::FillReviewCandidate(const TString &region, const TString &state,
+                                    const Jet &dimuon, const Jet *tag,
+                                    double weight, bool probe) {
+  const TString path = "JMEReview/" + region + "_" + state;
+  FillHist(path + "_yield", 0., 1., 2, -0.5, 1.5);
+  FillHist(path + "_yield", 1., weight, 2, -0.5, 1.5);
+  const auto fillMap = [&](const TString &role, const Jet &jet) {
+    FillHist(path + "_" + role, jet.Eta(), jet.Phi(), weight,
+             48, -2.4, 2.4, 72, -3.141592653589794, 3.141592653589794);
+  };
+  fillMap("dimuon", dimuon);
+  if (tag) fillMap("tag", *tag);
+  if (state == "off") {
+    const bool masked = mcCorr->IsJetVetoZone(dimuon.Eta(), dimuon.Phi(), "jetvetomap");
+    const int bin = static_cast<int>(probe) + 2 * static_cast<int>(masked);
+    FillHist(path + "_probe_raw", bin, 1., 4, -0.5, 3.5);
+    FillHist(path + "_probe_weighted", bin, weight, 4, -0.5, 3.5);
+  }
+}
+
 void NIsoMuon::executeEvent() {
 
   AllMuons = JBGetAllMuons();
@@ -526,32 +561,24 @@ void NIsoMuon::executeEvent() {
   vector<Jet> cleanedJets;
   cleanedJets.reserve(AllJets.size());
 
-  for(const auto& jet : AllJets) {
-
-    bool checkVetoMap = true;
-
-    if( jet.Pt() < 15.0 || std::fabs(jet.Eta()) > 5.0 || !jet.PassID("tight") || (jet.chargedEmFraction() + jet.neutralEmFraction()) >= 0.9 )
-      checkVetoMap = false;
-    // Exact logical form: (pT > 50 GeV) OR (passes Loose Pileup Jet ID).
-    if( jet.Pt() <= 50.0 && !PassLoosePileupJetID(jet, DataYear) )
-      checkVetoMap = false;
-
-    if(checkVetoMap) {
-      for(const auto& muon : AllMuons) {
-        if(jet.DeltaR(muon) < 0.2) {
-          checkVetoMap = false;
-          break;
-        }
-      }
-    }
-
-    if( checkVetoMap && mcCorr->IsJetVetoZone( jet.Eta(), jet.Phi(), "jetvetomap" ) )
-      continue;
-
-    cleanedJets.push_back(jet);
+  if (runJMEReview && !GetEvent().PassTrigger(TriggerName)) return;
+  const bool compareAll = runJMEReview && DataYear == 2016;
+  vector<Jet> allMapJets;
+  if (compareAll) allMapJets.reserve(AllJets.size());
+  for (const auto &jet : AllJets) {
+    const bool probe = IsVetoProbe(jet, AllMuons, DataYear);
+    if (!probe || !mcCorr->IsJetVetoZone(jet.Eta(), jet.Phi(), "jetvetomap"))
+      cleanedJets.push_back(jet);
+    if (compareAll && (!probe || !mcCorr->IsJetVetoZone(jet.Eta(), jet.Phi(), "jetvetomap_all")))
+      allMapJets.push_back(jet);
   }
 
-  // Keep the uncleaned collection only for the paired map comparison.
+  if (compareAll) {
+    const int decision = int(cleanedJets.size() < AllJets.size()) +
+                         2 * int(allMapJets.size() < AllJets.size());
+    FillHist("JMEReview/event_decision", decision, 1., 4, -0.5, 3.5);
+  }
+  // Keep the uncleaned collection for the paired map comparison.
   AllJets.swap(cleanedJets);
 
   AnalyzerParameter param;
@@ -599,6 +626,9 @@ void NIsoMuon::executeEvent() {
 
           JBparam.DileptonSign = DileptonSigns.at(itSign);
 
+          if (runJMEReview && IsDATA && JBparam.BTagName == "BJet" &&
+              JBparam.DileptonSign == "OS") continue;
+
           // Systematic production is restricted to the OS b-jet region.
           // Keep the nominal job's light-jet and same-sign control regions.
           if((RunSyst || RunXSecSyst) &&
@@ -636,8 +666,37 @@ void NIsoMuon::executeEvent() {
           // variation.
           param.syst_ = AnalyzerParameter::Central;
           JBparam.SystName = "";
+          if (compareAll) reviewCandidateJets.clear();
           executeEventFromParameter(param, JBparam);
 
+          if (runJMEReview) {
+            // Rebuild categories and candidates independently after each jet removal.
+            AllJets.swap(cleanedJets);
+            JBparam.SystName = "off";
+            executeEventFromParameter(param, JBparam);
+            AllJets.swap(cleanedJets);
+            if (compareAll) {
+              vector<Jet> nominalJets;
+              nominalJets.swap(reviewCandidateJets);
+              AllJets.swap(allMapJets);
+              JBparam.SystName = "all";
+              executeEventFromParameter(param, JBparam);
+              AllJets.swap(allMapJets);
+              if (!nominalJets.empty() || !reviewCandidateJets.empty()) {
+                int migration = 0;  // Current only
+                if (nominalJets.empty()) migration = 1;  // Alternative only
+                else if (!reviewCandidateJets.empty()) {
+                  const bool same = nominalJets.size() == reviewCandidateJets.size() &&
+                      std::equal(nominalJets.begin(), nominalJets.end(),
+                                 reviewCandidateJets.begin(), SameJet);
+                  migration = same ? 2 : 3;
+                }
+                FillHist("JMEReview/" + JBparam.DileptonSign + "_" + JBparam.BTagName +
+                         "_migration", migration, 1., 4, -0.5, 3.5);
+              }
+            }
+            continue;
+          }
           if (RunJetVetoStudy && JBparam.DileptonSign == "OS") {
             AllJets.swap(cleanedJets);
             JBparam.SystName = "_JetVetoMapOff";
@@ -1172,6 +1231,17 @@ void NIsoMuon::NIsoDimuon(
 
   const double dimuonMass = (*dimuon.at(0) + *dimuon.at(1)).M();
   if(!(dimuonMass > kHistogramMassMin)) return;
+  if (runJMEReview) {
+    if (dimuonMass > 11. && dimuonMass < 80.) {
+      const TString state = JBparam.SystName.IsNull() ? TString("on") : JBparam.SystName;
+      if (DataYear == 2016 && state != "off") reviewCandidateJets = selectedJets;
+      FillReviewCandidate(JBparam.DileptonSign + "_" + JBparam.BTagName, state,
+                          selectedJets[0], selectedJets.size() > 1 ? &selectedJets[1] : nullptr,
+                          weight, state == "off" && IsVetoProbe(selectedJets[0], AllMuons, DataYear));
+    }
+    return;
+  }
+
   if (RunCutflow && JBparam.BTagName == "BJet" && JBparam.DileptonSign == "OS" &&
       dimuonMass > 11. && dimuonMass < 80.) {
     FillRecoCutflow(6);
