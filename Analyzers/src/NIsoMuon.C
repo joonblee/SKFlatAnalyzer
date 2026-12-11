@@ -355,12 +355,13 @@ void NIsoMuon::executeEvent() {
   // --------------------------------------------------------------------------
   vector<Jet> cleanedJets;
   cleanedJets.reserve(AllJets.size());
+  const TString vetoMap = DataYear == 2016 ? "jetvetomap_all" : "jetvetomap";
 
   for(const auto& jet : AllJets) {
 
     bool checkVetoMap = true;
 
-    if( jet.Pt() < 15.0 || std::fabs(jet.Eta()) > 5.0 || !jet.PassID("tight") || (jet.chargedEmFraction() + jet.neutralEmFraction()) >= 0.9 )
+    if( jet.Pt() <= 15.0 || std::fabs(jet.Eta()) > 5.0 || !jet.PassID("tight") || (jet.chargedEmFraction() + jet.neutralEmFraction()) >= 0.9 )
       checkVetoMap = false;
     // Exact logical form: (pT > 50 GeV) OR (passes Loose Pileup Jet ID).
     if( jet.Pt() <= 50.0 && !PassLoosePileupJetID(jet, DataYear) )
@@ -368,14 +369,14 @@ void NIsoMuon::executeEvent() {
 
     if(checkVetoMap) {
       for(const auto& muon : AllMuons) {
-        if(jet.DeltaR(muon) < 0.2) {
+        if(muon.isPFMuon() && jet.DeltaR(muon) < 0.2) {
           checkVetoMap = false;
           break;
         }
       }
     }
 
-    if( checkVetoMap && mcCorr->IsJetVetoZone( jet.Eta(), jet.Phi(), "jetvetomap" ) )
+    if( checkVetoMap && mcCorr->IsJetVetoZone( jet.Eta(), jet.Phi(), vetoMap ) )
       continue;
 
     cleanedJets.push_back(jet);
