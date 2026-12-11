@@ -50,6 +50,7 @@ Usage: source run.sh [options]     (bash run.sh also works)
   --jet-veto-map-study           Submit paired map on/off for DY MC
   --noise-filter-eff              Count signal events before/after noise filters (12, 40, 70 GeV)
   --jme-review                   Submit jet veto maps and CR yields for data and background MC
+  --jet-fraction-study          Fill dimuon-jet fractions from existing data and MC skims
   --memory MIB                   Set the Condor memory request per job
   --dry-run                      Print commands without building/submitting
   -h, --help
@@ -74,6 +75,7 @@ while (( $# )); do
     cutflow|--cutflow) flag_selection="Cutflow"; shift ;;
     --noise-filter-eff) flag_selection="NoiseFilterEfficiency"; shift ;;
     --jme-review) flag_selection="JMEReview"; shift ;;
+    --jet-fraction-study) flag_selection="JetFractionStudy"; shift ;;
     --jet-veto-map-study) flag_selection="JetVetoMapStudy"; shift ;;
     --memory)
       if [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
@@ -111,7 +113,7 @@ for selection in "${selections[@]}"; do
     nominal|Nominal) expanded=("") ;;
     all) expanded=("" "RunSyst" "RunXSecSyst") ;;
     cutflow) expanded=("Cutflow") ;;
-    Cutflow|JetVetoMapStudy|JMEReview|NoiseFilterEfficiency|RunSyst|RunXSecSyst|MuonIDEfficiency|TriggerEfficiency|ConvenerStudy|DYValidationDRStudy) expanded=("$selection") ;;
+    Cutflow|JetVetoMapStudy|JMEReview|JetFractionStudy|NoiseFilterEfficiency|RunSyst|RunXSecSyst|MuonIDEfficiency|TriggerEfficiency|ConvenerStudy|DYValidationDRStudy) expanded=("$selection") ;;
     *) echo "[ERROR] Unknown flag: $selection" >&2; exit 2 ;;
   esac
   for flag in "${expanded[@]}"; do
@@ -209,13 +211,14 @@ for trig in "${TriggerSets[@]}"; do
         disown -a
         continue
       fi
-      if [[ "$flag" == "JMEReview" ]]; then
+      if [[ "$flag" == "JMEReview" || "$flag" == "JetFractionStudy" ]]; then
         [[ -z "$batchname" ]] || cmd_common+=(--batchname "$batchname")
         if [[ ! -s "$mcset" ]]; then echo "[ERROR] Missing sample list: $mcset" >&2; exit 2; fi
-        submit_job "log/submit_${era}_JMEReview_data.log" "${cmd_common[@]}" \
-          --userflags JMEReview "${extra_args[@]}" -i "$dataset"
-        submit_job "log/submit_${era}_JMEReview_MC.log" "${cmd_common[@]}" \
-          --userflags JMEReview "${extra_args[@]}" -l "$mcset"
+        if [[ "$flag" == "JetFractionStudy" ]]; then cmd_common+=(--skim "$skim"); fi
+        submit_job "log/submit_${era}_${flag}_data.log" "${cmd_common[@]}" \
+          --userflags "$flag" "${extra_args[@]}" -i "$dataset"
+        submit_job "log/submit_${era}_${flag}_MC.log" "${cmd_common[@]}" \
+          --userflags "$flag" "${extra_args[@]}" -l "$mcset"
         if ! $dry_run; then disown -a; fi
         continue
       fi

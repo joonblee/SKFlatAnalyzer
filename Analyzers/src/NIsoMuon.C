@@ -208,6 +208,9 @@ void NIsoMuon::initializeAnalyzer() {
     FillHist("NoiseFilterEfficiency/Counts", 0., 0., 2, -0.5, 1.5);
     return;
   }
+  runJetFractionStudy = HasFlag("JetFractionStudy");
+  if (runJetFractionStudy && Userflags.size() != 1)
+    throw std::runtime_error("Use JetFractionStudy on its own");
   runJMEReview = HasFlag("JMEReview");
   if (runJMEReview) {
     if (Userflags.size() != 1) throw std::runtime_error("Use JMEReview on its own");
@@ -502,6 +505,13 @@ void NIsoMuon::FillFiducialReco(double dimuonMass, double weight, double lumi) {
            dimuonMass, weight, 7500, 0., 150.);
 }
 
+void NIsoMuon::FillJetFractions(const TString &prefix, const Jet &jet, double weight) {
+  FillHist(prefix + "muEF", jet.muonFraction(), weight, 50, 0., 1.01);
+  FillHist(prefix + "chEmEF", jet.chargedEmFraction(), weight, 50, 0., 1.01);
+  FillHist(prefix + "neHEF", jet.neutralHadronFraction(), weight, 50, 0., 1.01);
+  FillHist(prefix + "neEmEF", jet.neutralEmFraction(), weight, 50, 0., 1.01);
+}
+
 void NIsoMuon::FillReviewCandidate(const TString &region, const TString &state,
                                     const Jet &dimuon, const Jet *tag,
                                     double weight, bool probe) {
@@ -514,10 +524,7 @@ void NIsoMuon::FillReviewCandidate(const TString &region, const TString &state,
   };
   fillMap("dimuon", dimuon);
   if (state == "on" && (region == "OS_LightJet" || region == "SS_BJet")) {
-    FillHist(path + "_muEF", dimuon.muonFraction(), weight, 50, 0., 1.01);
-    FillHist(path + "_chEmEF", dimuon.chargedEmFraction(), weight, 50, 0., 1.01);
-    FillHist(path + "_neHEF", dimuon.neutralHadronFraction(), weight, 50, 0., 1.01);
-    FillHist(path + "_neEmEF", dimuon.neutralEmFraction(), weight, 50, 0., 1.01);
+    FillJetFractions(path + "_", dimuon, weight);
   }
   if (tag) fillMap("tag", *tag);
   if (state == "off") {
@@ -643,6 +650,10 @@ void NIsoMuon::executeEvent() {
         for(unsigned int itSign = 0; itSign < DileptonSigns.size(); ++itSign) {
 
           JBparam.DileptonSign = DileptonSigns.at(itSign);
+
+          if (runJetFractionStudy &&
+              !((JBparam.DileptonSign == "OS" && JBparam.BTagName == "LightJet") ||
+                (JBparam.DileptonSign == "SS" && JBparam.BTagName == "BJet"))) continue;
 
           if (runJMEReview && IsDATA && JBparam.BTagName == "BJet" &&
               JBparam.DileptonSign == "OS") continue;
@@ -1249,6 +1260,13 @@ void NIsoMuon::NIsoDimuon(
 
   const double dimuonMass = (*dimuon.at(0) + *dimuon.at(1)).M();
   if(!(dimuonMass > kHistogramMassMin)) return;
+  if (runJetFractionStudy) {
+    if (11. < dimuonMass && dimuonMass < 80.) {
+      const TString path = "JetFractionStudy/" + JBparam.DileptonSign + "_" + JBparam.BTagName + "/";
+      FillJetFractions(path, selectedJets.front(), weight);
+    }
+    return;
+  }
   if (runJMEReview) {
     if (dimuonMass > 11. && dimuonMass < 80.) {
       const TString state = JBparam.SystName.IsNull() ? TString("on") : JBparam.SystName;
