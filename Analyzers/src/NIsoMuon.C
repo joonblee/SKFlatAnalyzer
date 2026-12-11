@@ -355,7 +355,6 @@ void NIsoMuon::executeEvent() {
   // --------------------------------------------------------------------------
   vector<Jet> cleanedJets;
   cleanedJets.reserve(AllJets.size());
-  const TString vetoMap = DataYear == 2016 ? "jetvetomap_all" : "jetvetomap";
 
   for(const auto& jet : AllJets) {
 
@@ -376,7 +375,7 @@ void NIsoMuon::executeEvent() {
       }
     }
 
-    if( checkVetoMap && mcCorr->IsJetVetoZone( jet.Eta(), jet.Phi(), vetoMap ) )
+    if( checkVetoMap && mcCorr->IsJetVetoZone( jet.Eta(), jet.Phi(), "jetvetomap" ) )
       continue;
 
     cleanedJets.push_back(jet);
