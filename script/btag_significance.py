@@ -172,6 +172,26 @@ def root_plots(rows, era, out, suffix=''):
                 shutil.copyfile(src, out / f'significance_{era}_{mode}{suffix}.{ext}')
 
 
+def replot_root(path, out):
+    """Draw the saved points exactly once, without rewriting the input CSV."""
+    match = re.fullmatch(r'significance_(2016preVFP|2016postVFP|2017|2018)(_additionalLooseDown3pct)?\.csv', path.name)
+    if not match:
+        raise ValueError('Use the original significance CSV filename')
+    era, suffix = match.groups()
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        if bool(suffix) != ('ZA_plotted' in (reader.fieldnames or [])):
+            raise ValueError('CSV variation does not match its filename')
+        field = 'ZA_plotted' if suffix else 'ZA'
+        rows = [(int(r['mass_GeV']), r['category'], float(r[field])) for r in reader]
+    expected = {(m, c) for m in MASSES for c in CATEGORIES}
+    if len(rows) != len(expected) or {(m, c) for m, c, _ in rows} != expected:
+        raise ValueError('Missing, duplicate or unexpected CSV points')
+    out.mkdir(parents=True, exist_ok=True)
+    root_plots(rows, era, out, suffix or '')
+    print(f'Saved ROOT plots to {out} using {field}')
+
+
 def render(rows, era, out, backend='python', loose_down3=False):
     suffix = '_additionalLooseDown3pct' if loose_down3 else ''
     plotted = comparison_rows(rows) if loose_down3 else rows
@@ -232,6 +252,8 @@ if __name__ == '__main__':
     parser.add_argument('--include-single-top', action='store_true',
                         help='include s-channel, t-channel and tW in both --list and the background sum')
     parser.add_argument('--list', action='store_true', help='print input names for SKFlat.py -l')
+    parser.add_argument('--replot-root', type=Path, metavar='CSV',
+                        help='redraw from an existing CSV with ROOT, preserving any stored variation')
     parser.add_argument('--input', type=Path, help='study folder ending in the era name')
     parser.add_argument('--source', choices=('auto', 'skim', 'original'), default='auto',
                         help='select one file prefix for all samples (default: auto)')
@@ -241,6 +263,11 @@ if __name__ == '__main__':
                         help='comparison only: multiply AdditionalLoose Z_A and its ratio by 0.97')
     parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
     args = parser.parse_args()
+    if args.replot_root:
+        if args.list or args.input or args.additional_loose_down3 or args.include_single_top:
+            parser.error('--replot-root uses the selections and variation already saved in the CSV')
+        replot_root(args.replot_root, args.out)
+        raise SystemExit(0)
     groups = samples(args.include_single_top)
     if args.list:
         for names in groups.values():

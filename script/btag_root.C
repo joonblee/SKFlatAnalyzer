@@ -50,12 +50,17 @@ void btag_root() {
     double ymax, low, high;
     plots >> ymax >> low >> high;
     TCanvas canvas("comparison","",1000,940);
-    TPad top("top","",0,.31,1,1), ratio("ratio","",0,0,1,.31);
+    // Divide creates canvas-owned pads. Clear them while graphs and legend
+    // are alive, without a second stack destructor for either pad.
+    canvas.Divide(1,2);
+    auto &top = *static_cast<TPad*>(canvas.GetPad(1));
+    auto &ratio = *static_cast<TPad*>(canvas.GetPad(2));
+    top.SetPad(0.,.31,1.,1.);
+    ratio.SetPad(0.,0.,1.,.31);
     top.SetMargin(.14,.04,.025,.095);
     ratio.SetMargin(.14,.04,.31,.035);
     for (auto pad : {&top,&ratio}) {
       pad->SetTicks(1,1);
-      pad->Draw();
     }
     ratio.cd();
     auto lower = ratio.DrawFrame(9.,low,73.,high);
