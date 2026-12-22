@@ -16,14 +16,24 @@ CATEGORIES = DIRECT + EXTRA[1:]
 LISTS = Path(__file__).resolve().parents[1] / 'SampleLists'
 
 
-def samples():
+SINGLE_TOP = (
+    'SingleTop_sch_Lep', 'SingleTop_tch_top_Incl', 'SingleTop_tch_antitop_Incl',
+    'SingleTop_tW_top_NoFullyHad', 'SingleTop_tW_antitop_NoFullyHad',
+)
+
+
+def samples(include_single_top=False):
     groups = {'ttbar': [], 'DY': [], 'QCD': [], **{m: [] for m in MASSES}}
+    if include_single_top:
+        groups['singleTop'] = []
     for filename in ('Run2mc.txt', 'Run2signal.txt'):
         for line in (LISTS / filename).read_text().splitlines():
             name = line.split('#')[0].strip()
             match = re.fullmatch(r'Zp_M-(\d+)_Pt-\w+_hw7', name)
             if match and int(match[1]) in MASSES:
                 groups[int(match[1])].append(name)
+            elif include_single_top and name in SINGLE_TOP:
+                groups['singleTop'].append(name)
             elif name in ('DYJets', 'DYJets10to50'):
                 groups['DY'].append(name)
             elif re.fullmatch(r'TT(JJ|LL|LJ)_powheg', name):
@@ -31,7 +41,7 @@ def samples():
             elif re.fullmatch(r'QCD_Pt-\w+_MuEnriched', name):
                 groups['QCD'].append(name)
     for key, names in groups.items():
-        if len(names) < {'ttbar': 3, 'DY': 2}.get(key, 1) or len(set(names)) != len(names):
+        if len(names) < {'ttbar': 3, 'DY': 2, 'singleTop': len(SINGLE_TOP)}.get(key, 1) or len(set(names)) != len(names):
             raise ValueError(f'Incomplete or duplicated sample list for {key}')
     return groups
 
@@ -114,11 +124,12 @@ def collect(folder, groups, source='auto', backend='python'):
     for m in MASSES:
         for cat in CATEGORIES:
             s, tt, dy, qcd = (totals[g, cat, m] for g in (m, 'ttbar', 'DY', 'QCD'))
-            b = tt + dy + qcd
+            st = (totals['singleTop', cat, m],) if 'singleTop' in groups else ()
+            b = tt + dy + qcd + sum(st)
             z = significance(s, b)
             if not math.isfinite(z):
                 print(f'Undefined significance at {m} GeV, {cat}, S={s}, B={b}')
-            rows.append((m, cat, s, tt, dy, qcd, b, z))
+            rows.append((m, cat, s, tt, dy, qcd, *st, b, z))
     return rows
 
 
@@ -160,7 +171,10 @@ def render(rows, era, out, backend='python'):
     out.mkdir(parents=True, exist_ok=True)
     with (out / f'significance_{era}.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
-        writer.writerow(('mass_GeV','category','signal','ttbar','DY','QCD','background','ZA'))
+        columns = ['mass_GeV', 'category', 'signal', 'ttbar', 'DY', 'QCD']
+        if len(rows[0]) == 9:
+            columns.append('singleTop')
+        writer.writerow(columns + ['background', 'ZA'])
         writer.writerows(rows)
     print(f'Saved {out}/significance_{era}.csv', flush=True)
     if backend == 'root':
@@ -202,6 +216,8 @@ def render(rows, era, out, backend='python'):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--include-single-top', action='store_true',
+                        help='include s-channel, t-channel and tW in both --list and the background sum')
     parser.add_argument('--list', action='store_true', help='print input names for SKFlat.py -l')
     parser.add_argument('--input', type=Path, help='study folder ending in the era name')
     parser.add_argument('--source', choices=('auto', 'skim', 'original'), default='auto',
@@ -210,7 +226,7 @@ if __name__ == '__main__':
                         help='use standalone ROOT instead of uproot and matplotlib with --backend root')
     parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
     args = parser.parse_args()
-    groups = samples()
+    groups = samples(args.include_single_top)
     if args.list:
         for names in groups.values():
             print(*names, sep='\n')

@@ -18,7 +18,7 @@ python3 script/btag_significance.py \
   --input "$base/Run2UL_v3_Run3_v13/NIsoMuon/BTagSignificance/$era"
 ```
 
-The plotter detects `Skim_NIsoMuon_<sample>.root` (skim) or `NIsoMuon_<sample>.root` (original). If both are present, pass `--source skim` or `--source original` to the plotting command. All samples must use the selected prefix. Existing merged per-sample outputs can be used directly. It excludes merged files, alternate DY generators and single top.
+The plotter detects `Skim_NIsoMuon_<sample>.root` (skim) or `NIsoMuon_<sample>.root` (original). If both are present, pass `--source skim` or `--source original` to the plotting command. All samples must use the selected prefix. Existing merged per-sample outputs can be used directly. It excludes merged files and alternate DY generators. Single top is optional.
 It sums the three POWHEG ttbar channels, both nominal DY samples and muon-enriched QCD slices. Each hypothesis uses only the matching signal mass, summed over its generated pT slices. No extra signal rescaling is applied.
 
 Both comparisons use the nominal OS POG Medium dimuon selection inside one tight-ID jet. Inclusive has no b-tag requirement. Direct requires DeepJet on that jet. Additional requires a separate DeepJet jet at delta R > 0.4 and leaves the dimuon jet unrestricted. Each working point selects at most one pair per event. MC and muon weights include the era luminosity. This optimisation uses raw DeepJet decisions without b-tag SF for all curves.
@@ -37,3 +37,24 @@ python3 -u script/btag_significance.py --source skim --backend root \
 ```
 
 Each input path is printed before opening it. The CSV is saved before drawing, using the same yield aggregation and significance formula for both backends.
+
+## 2018 skim with single top
+
+Use --include-single-top for both sample listing and plotting. This adds five separate s-channel, t-channel and tW samples exactly once. The CSV includes their sum in singleTop and in the total background. The two plots use the updated background for both the tagged and inclusive selections.
+
+```bash
+python3 script/btag_significance.py --list --include-single-top > btag_samples_2018.txt &&
+SKFlat.py -a NIsoMuon -t HighPtMuon -e 2018 -n 20 --nmax 4000 \
+  --skim SkimTree_NIsoMuon --userflags BTagSignificance -l btag_samples_2018.txt
+```
+
+After all per-sample merges finish, run
+
+```bash
+base=${SKFlatOutputDir:-/data6/Users/$USER/SKOutput}
+input="$base/Run2UL_v3_Run3_v13/NIsoMuon/BTagSignificance/2018"
+python3 -u script/btag_significance.py --backend root --source skim --input "$input" \
+  --include-single-top --out plots/BTagSignificance/2018_withST
+python3 -u script/btag_significance.py --backend root --source skim --input "$input" \
+  --out plots/BTagSignificance/2018_noST
+```
