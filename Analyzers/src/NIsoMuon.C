@@ -197,6 +197,12 @@ void NIsoMuon::initializeAnalyzer() {
        HasFlag("ConvenerStudy") || HasFlag("DYValidationDRStudy"))) {
     throw std::runtime_error("Cutflow and JetVetoMapStudy require separate nominal MC jobs");
   }
+  if (HasFlag("BTagSignificance") &&
+      (IsDATA || RunCutflow || RunJetVetoStudy || RunSyst || RunXSecSyst ||
+       RunMuonIDMode || RunTriggerMode || HasFlag("ConvenerStudy") ||
+       HasFlag("DYValidationDRStudy") || HasFlag("TopPtReweight"))) {
+    throw std::runtime_error("BTagSignificance requires a separate nominal MC job");
+  }
   if (RunCutflow) SetupFiducialGenJets();
   RunConvenerStudy = HasFlag("ConvenerStudy");
   RunDYValidationDRStudy = HasFlag("DYValidationDRStudy");
@@ -482,6 +488,12 @@ void NIsoMuon::FillFiducialReco(double dimuonMass, double weight, double lumi) {
 
 void NIsoMuon::executeEvent() {
 
+  // Keep zero-acceptance samples distinguishable from missing study outputs.
+  if (HasFlag("BTagSignificance") && !GetHist1D("BTagSignificance/Inclusive")) {
+    for (const char* name : {"Inclusive", "DirectLoose", "DirectMedium", "DirectTight",
+                             "AdditionalLoose", "AdditionalMedium", "AdditionalTight"})
+      FillHist(TString("BTagSignificance/") + name, 0., 0., 71, -0.5, 70.5);
+  }
   AllMuons = JBGetAllMuons();
   AllJets = GetAllJets();
   AllFatJets = GetAllFatJets();
@@ -564,6 +576,37 @@ void NIsoMuon::executeEvent() {
   param.Muon_Trigger_SF_Key = "POGHighPtLooseTrkIso";
   param.Jet_ID = "tight";
   param.syst_ = AnalyzerParameter::Central;
+
+  if (HasFlag("BTagSignificance")) {
+    Event ev = GetEvent();
+    if (!ev.PassTrigger(TriggerName)) return;
+    auto jets = SelectJets(AllJets, param.Jet_ID, kJetPtMin, kJetEtaMax);
+    auto muons = SelectMuons(AllMuons, param.Muon_Tight_ID, kSubleadingMuonPt, kMuonEtaMax);
+    if (jets.empty() || muons.size() < 2) return;
+    std::sort(muons.begin(), muons.end(), PtComparing);
+    JBparam.Clear();
+    JBparam.DileptonSign = "OS";
+    JBparam.SystName = "";
+    JBparam.BTagName = "Inclusive";
+    param.Name = "Inclusive";
+    NIsoDimuon(ev, param, JBparam, muons, jets, jets);
+    for (auto wp : {JetTagging::Loose, JetTagging::Medium, JetTagging::Tight}) {
+      const TString label = JetTagging::WPToString(wp).c_str();
+      JBparam.BTagParameter = JetTagging::Parameters(
+        JetTagging::DeepJet, wp, JetTagging::incl, JetTagging::comb);
+      const auto tags = SelectBJets(jets, JBparam.BTagParameter);
+      if (tags.empty()) continue;
+      // Direct: restrict the dimuon candidates themselves to tagged jets.
+      JBparam.BTagName = "Direct";
+      param.Name = TString("Direct") + label;
+      NIsoDimuon(ev, param, JBparam, muons, tags, tags);
+      // BJet uses the nominal independent tag, with no veto on the dimuon jet.
+      JBparam.BTagName = "BJet";
+      param.Name = TString("Additional") + label;
+      NIsoDimuon(ev, param, JBparam, muons, tags, jets);
+    }
+    return;
+  }
 
   // The dedicated efficiency modes are central-only and intentionally do not
   // use a b-tagging requirement or the muon SF that they are measuring.
@@ -1146,6 +1189,17 @@ void NIsoMuon::NIsoDimuon(
 
     weight *= MC_Weight(ev, param, JBparam);
     weight *= Muon_Weight(param, dimuon);
+
+    // MC working-point comparison before any b-tag SF. Each bin counts
+    // a separate mass hypothesis, so overlapping windows are intentional.
+    if (HasFlag("BTagSignificance")) {
+      const double m = (*dimuon.at(0) + *dimuon.at(1)).M();
+      for (int h : {12, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70}) {
+        if (95*h/100. < m && m < 105*h/100.)
+          FillHist(TString("BTagSignificance/") + param.Name, h, weight, 71, -0.5, 70.5);
+      }
+      return;
+    }
 
     const string bTagSyst = BTagSystematicName(JBparam.SystName);
 

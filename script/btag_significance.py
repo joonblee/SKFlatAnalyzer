@@ -1,0 +1,121 @@
+"""Run 2 NIsoMuon working-point comparison. See BTagSignificance.md."""
+import argparse
+import csv
+import math
+from pathlib import Path
+import re
+
+MASSES = (12, *range(15, 71, 5))
+WP = ('Tight', 'Medium', 'Loose')
+DIRECT = tuple('Direct'+w for w in WP) + ('Inclusive',)
+EXTRA = ('Inclusive',) + tuple('Additional'+w for w in WP)
+CATEGORIES = DIRECT + EXTRA[1:]
+LISTS = Path(__file__).resolve().parents[1] / 'SampleLists'
+
+
+def samples():
+    groups = {'ttbar': [], 'DY': [], 'QCD': [], **{m: [] for m in MASSES}}
+    for filename in ('Run2mc.txt', 'Run2signal.txt'):
+        for line in (LISTS / filename).read_text().splitlines():
+            name = line.split('#')[0].strip()
+            match = re.fullmatch(r'Zp_M-(\d+)_Pt-\w+_hw7', name)
+            if match and int(match[1]) in MASSES:
+                groups[int(match[1])].append(name)
+            elif name in ('DYJets', 'DYJets10to50'):
+                groups['DY'].append(name)
+            elif re.fullmatch(r'TT(JJ|LL|LJ)_powheg', name):
+                groups['ttbar'].append(name)
+            elif re.fullmatch(r'QCD_Pt-\w+_MuEnriched', name):
+                groups['QCD'].append(name)
+    for key, names in groups.items():
+        if len(names) < {'ttbar': 3, 'DY': 2}.get(key, 1) or len(set(names)) != len(names):
+            raise ValueError(f'Incomplete or duplicated sample list for {key}')
+    return groups
+
+
+def significance(s, b):
+    if b <= 0 or s < 0:
+        return math.nan
+    return math.sqrt(max(0., 2*((s+b)*math.log1p(s/b)-s)))
+
+
+def collect(folder, groups):
+    import uproot
+    files = {n: folder / f'NIsoMuon_{n}.root' for names in groups.values() for n in names}
+    missing = [str(p) for p in files.values() if not p.is_file()]
+    if missing:
+        raise FileNotFoundError('Missing study files\n' + '\n'.join(missing))
+    totals = {}
+    for group, names in groups.items():
+        masses = (group,) if isinstance(group, int) else MASSES
+        for name in names:
+            with uproot.open(files[name]) as root:
+                for cat in CATEGORIES:
+                    hist = root['BTagSignificance/'+cat]
+                    if list(hist.axis().edges()) != [i-.5 for i in range(72)]:
+                        raise ValueError(f'Wrong mass axis in {name}/{cat}')
+                    values = hist.values()
+                    for m in masses:
+                        if not math.isfinite(values[m]):
+                            raise ValueError(f'Invalid yield in {name}/{cat}/{m}')
+                        key = group, cat, m
+                        totals[key] = totals.get(key, 0.) + float(values[m])
+    rows = []
+    for m in MASSES:
+        for cat in CATEGORIES:
+            s, tt, dy, qcd = (totals[g, cat, m] for g in (m, 'ttbar', 'DY', 'QCD'))
+            b = tt + dy + qcd
+            z = significance(s, b)
+            if not math.isfinite(z):
+                print(f'Undefined significance at {m} GeV, {cat}, S={s}, B={b}')
+            rows.append((m, cat, s, tt, dy, qcd, b, z))
+    return rows
+
+
+def render(rows, era, out):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / f'significance_{era}.csv').open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(('mass_GeV','category','signal','ttbar','DY','QCD','background','ZA'))
+        writer.writerows(rows)
+    for mode, cats in [('direct', DIRECT), ('additional', EXTRA)]:
+        fig, ax = plt.subplots(figsize=(8, 5.6))
+        for cat, style in zip(cats, ('ko-', 'rs-', 'b^-', 'gv-')):
+            label = r'$j_{\mu\mu}$ inclusive'
+            if cat.startswith('Direct'):
+                label = r'$j_{\mu\mu}$ DeepJet ' + cat[6:]
+            if cat.startswith('Additional'):
+                label += r' + $j_2$ DeepJet ' + cat[10:]
+            ax.plot(MASSES, [r[-1] for r in rows if r[1] == cat], style,
+                    label=label, ms=5, lw=1.5)
+        ax.set(xlabel=r'$m_{Z^\prime}$ [GeV]', ylabel=r'Asimov significance $Z_A$', xlim=(9,73))
+        ax.set_ylim(bottom=0)
+        ax.set_title('CMS  Simulation Internal', loc='left', fontweight='bold')
+        ax.set_title(f'{era} (13 TeV)', loc='right')
+        ax.minorticks_on()
+        ax.tick_params(which='both', direction='in', top=True, right=True)
+        ax.legend(frameon=False, title='POG Medium muons' +
+                  (r', $\Delta R(j_{\mu\mu},j_2)>0.4$' if mode == 'additional' else ''))
+        fig.tight_layout()
+        for ext in ('pdf', 'png'):
+            fig.savefig(out / f'significance_{era}_{mode}.{ext}', dpi=180)
+        plt.close(fig)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--list', action='store_true', help='print input names for SKFlat.py -l')
+    parser.add_argument('--input', type=Path, help='study folder ending in the era name')
+    parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
+    args = parser.parse_args()
+    groups = samples()
+    if args.list:
+        for names in groups.values():
+            print(*names, sep='\n')
+    elif not args.input or args.input.name not in ('2016preVFP','2016postVFP','2017','2018'):
+        parser.error('Pass --list or --input /path/to/BTagSignificance/<era>')
+    else:
+        render(collect(args.input, groups), args.input.name, args.out)

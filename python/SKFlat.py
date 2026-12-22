@@ -102,6 +102,7 @@ OutputDirectoryFlags = [
   "ConvenerStudy",
   "DYValidationDRStudy",
   "Cutflow",
+  "BTagSignificance",
   "JetVetoMapStudy",
   "Run3",
 ]
@@ -300,7 +301,7 @@ if TopPtReweightOutput:
 if OutputModeFlag != "":
   MasterJobName += "_"+OutputModeFlag
 
-if OutputModeFlag in ("Cutflow", "JetVetoMapStudy"):
+if OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "BTagSignificance"):
   # Every launcher owns its macros, HTCondor logs and job-indexed ROOT outputs.
   os.makedirs(SKFlatRunlogDir, exist_ok=True)
   MasterJobDir = tempfile.mkdtemp(
@@ -683,7 +684,7 @@ if args.no_exec:
 FinalOutputPath = args.Outputdir
 if (IsTAMSA and args.Analyzer == "NIsoMuon"
     and args.Era in ("2016preVFP", "2016postVFP", "2017", "2018")
-    and OutputModeFlag in ("Cutflow", "JetVetoMapStudy")):
+    and OutputModeFlag in ("Cutflow", "JetVetoMapStudy", "BTagSignificance")):
   if args.Outputdir or SKFlatOutputV != DEFAULT_OUTPUT_CAMPAIGN:
     print("[SKFlat.py] Using the fixed Run 2 study output directory on TAMSA.")
   FinalOutputPath = os.path.join(
