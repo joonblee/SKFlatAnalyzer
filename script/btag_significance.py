@@ -39,12 +39,33 @@ def significance(s, b):
     return math.sqrt(max(0., 2*((s+b)*math.log1p(s/b)-s)))
 
 
-def collect(folder, groups):
-    import uproot
-    files = {n: folder / f'NIsoMuon_{n}.root' for names in groups.values() for n in names}
+def study_files(folder, groups, source):
+    # Choose one production for the whole scan, never per-sample fallbacks.
+    prefixes = {'skim': 'Skim_NIsoMuon_', 'original': 'NIsoMuon_'}
+    names = [n for samples_in_group in groups.values() for n in samples_in_group]
+    candidates = {
+        kind: {n: folder / f'{prefix}{n}.root' for n in names}
+        for kind, prefix in prefixes.items()
+    }
+    if source == 'auto':
+        present = [kind for kind, paths in candidates.items()
+                   if any(path.is_file() for path in paths.values())]
+        if len(present) > 1:
+            raise ValueError('Both input types found. Specify --source skim or --source original.')
+        if not present:
+            raise FileNotFoundError(f'No Skim_NIsoMuon_ or NIsoMuon_ study files in {folder}')
+        source = present[0]
+    files = candidates[source]
     missing = [str(p) for p in files.values() if not p.is_file()]
     if missing:
         raise FileNotFoundError('Missing study files\n' + '\n'.join(missing))
+    print(f'Reading {len(files)} {source} files from {folder}')
+    return files
+
+
+def collect(folder, groups, source='auto'):
+    import uproot
+    files = study_files(folder, groups, source)
     totals = {}
     for group, names in groups.items():
         masses = (group,) if isinstance(group, int) else MASSES
@@ -109,6 +130,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true', help='print input names for SKFlat.py -l')
     parser.add_argument('--input', type=Path, help='study folder ending in the era name')
+    parser.add_argument('--source', choices=('auto', 'skim', 'original'), default='auto',
+                        help='select one file prefix for all samples (default: auto)')
     parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
     args = parser.parse_args()
     groups = samples()
@@ -118,4 +141,4 @@ if __name__ == '__main__':
     elif not args.input or args.input.name not in ('2016preVFP','2016postVFP','2017','2018'):
         parser.error('Pass --list or --input /path/to/BTagSignificance/<era>')
     else:
-        render(collect(args.input, groups), args.input.name, args.out)
+        render(collect(args.input, groups, args.source), args.input.name, args.out)

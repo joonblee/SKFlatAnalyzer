@@ -1,6 +1,6 @@
 # NIsoMuon DeepJet significance study
 
-Use the Run2UL_v3 environment and rebuild the analyzer first. Submit **pre-skim MC** to preserve events without an additional jet. Run from the repository root on TAMSA.
+Use the Run2UL_v3 environment and rebuild the analyzer first. For skimmed MC add `--skim SkimTree_NIsoMuon` to the submission below. The skim does not require an additional jet or a b tag. Run from the repository root on TAMSA.
 
 ```bash
 era=2016preVFP
@@ -18,7 +18,7 @@ python3 script/btag_significance.py \
   --input "$base/Run2UL_v3_Run3_v13/NIsoMuon/BTagSignificance/$era"
 ```
 
-The plotter reads NIsoMuon_<sample>.root directly. It excludes merged files, alternate DY generators and single top.
+The plotter detects `Skim_NIsoMuon_<sample>.root` (skim) or `NIsoMuon_<sample>.root` (original). If both are present, pass `--source skim` or `--source original` to the plotting command. All samples must use the selected prefix. Existing merged per-sample outputs can be used directly. It excludes merged files, alternate DY generators and single top.
 It sums the three POWHEG ttbar channels, both nominal DY samples and muon-enriched QCD slices. Each hypothesis uses only the matching signal mass, summed over its generated pT slices. No extra signal rescaling is applied.
 
 Both comparisons use the nominal OS POG Medium dimuon selection inside one tight-ID jet. Inclusive has no b-tag requirement. Direct requires DeepJet on that jet. Additional requires a separate DeepJet jet at delta R > 0.4 and leaves the dimuon jet unrestricted. Each working point selects at most one pair per event. MC and muon weights include the era luminosity. This optimisation uses raw DeepJet decisions without b-tag SF for all curves.
