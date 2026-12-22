@@ -146,7 +146,12 @@ def plot_data(rows):
         yield mode, curves, ratios, 1.5 * peak if peak else 1., max(0., low-margin), high+margin
 
 
-def root_plots(rows, era, out):
+def comparison_rows(rows):
+    # Scale the final Z_A only, after summing backgrounds and before forming ratios.
+    return [(*r[:-1], r[-1] * 0.97) if r[1] == 'AdditionalLoose' else r for r in rows]
+
+
+def root_plots(rows, era, out, suffix=''):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         with (work/'plots.txt').open('w') as stream:
@@ -164,21 +169,29 @@ def root_plots(rows, era, out):
                 src = work / f'{mode}.{ext}'
                 if not src.stat().st_size:
                     raise ValueError(f'Empty ROOT plot {src}')
-                shutil.copyfile(src, out / f'significance_{era}_{src.name}')
+                shutil.copyfile(src, out / f'significance_{era}_{mode}{suffix}.{ext}')
 
 
-def render(rows, era, out, backend='python'):
+def render(rows, era, out, backend='python', loose_down3=False):
+    suffix = '_additionalLooseDown3pct' if loose_down3 else ''
+    plotted = comparison_rows(rows) if loose_down3 else rows
     out.mkdir(parents=True, exist_ok=True)
-    with (out / f'significance_{era}.csv').open('w', newline='') as stream:
+    with (out / f'significance_{era}{suffix}.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
         columns = ['mass_GeV', 'category', 'signal', 'ttbar', 'DY', 'QCD']
         if len(rows[0]) == 9:
             columns.append('singleTop')
-        writer.writerow(columns + ['background', 'ZA'])
-        writer.writerows(rows)
-    print(f'Saved {out}/significance_{era}.csv', flush=True)
+        columns.extend(['background', 'ZA'])
+        if loose_down3:
+            writer.writerow(columns + ['ZA_plotted'])
+            writer.writerows((*r, point[-1]) for r, point in zip(rows, plotted))
+        else:
+            writer.writerow(columns)
+            writer.writerows(rows)
+    print(f'Saved {out}/significance_{era}{suffix}.csv', flush=True)
     if backend == 'root':
-        return root_plots(rows, era, out)
+        return root_plots(plotted, era, out, suffix)
+    rows = plotted
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -210,7 +223,7 @@ def render(rows, era, out, backend='python'):
         ax.legend(loc='upper right', frameon=False, title='POG Medium muons' +
                   (r', $\Delta R(j_{\mu\mu},j_2)>0.4$' if mode == 'additional' else ''))
         for ext in ('pdf', 'png'):
-            fig.savefig(out / f'significance_{era}_{mode}.{ext}', dpi=180)
+            fig.savefig(out / f'significance_{era}_{mode}{suffix}.{ext}', dpi=180)
         plt.close(fig)
 
 
@@ -224,6 +237,8 @@ if __name__ == '__main__':
                         help='select one file prefix for all samples (default: auto)')
     parser.add_argument('--backend', choices=('python', 'root'), default='python',
                         help='use standalone ROOT instead of uproot and matplotlib with --backend root')
+    parser.add_argument('--additional-loose-down3', action='store_true',
+                        help='comparison only: multiply AdditionalLoose Z_A and its ratio by 0.97')
     parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
     args = parser.parse_args()
     groups = samples(args.include_single_top)
@@ -233,4 +248,5 @@ if __name__ == '__main__':
     elif not args.input or args.input.name not in ('2016preVFP','2016postVFP','2017','2018'):
         parser.error('Pass --list or --input /path/to/BTagSignificance/<era>')
     else:
-        render(collect(args.input, groups, args.source, args.backend), args.input.name, args.out, args.backend)
+        render(collect(args.input, groups, args.source, args.backend), args.input.name, args.out, args.backend,
+               loose_down3=args.additional_loose_down3)

@@ -58,3 +58,7 @@ python3 -u script/btag_significance.py --backend root --source skim --input "$in
 python3 -u script/btag_significance.py --backend root --source skim --input "$input" \
   --out plots/BTagSignificance/2018_noST
 ```
+
+## Optional comparison
+
+Append `--additional-loose-down3` to the plotting command to multiply only the inclusive dimuon jet plus additional DeepJet Loose significance by 0.97 at each mass. The lower panel uses the scaled value over the nominal inclusive significance. This is a display variation for comparison. No yields or nominal significances are recalculated. Files carry the suffix `_additionalLooseDown3pct`. The CSV retains nominal `ZA` and adds `ZA_plotted`. Omit the option for nominal outputs.
