@@ -122,19 +122,31 @@ def collect(folder, groups, source='auto', backend='python'):
     return rows
 
 
+def plot_data(rows):
+    z = {(r[1], r[0]): r[-1] for r in rows}
+    for mode, cats in [('direct', ('Inclusive',) + DIRECT[:-1]), ('additional', EXTRA)]:
+        curves = {c: [z[c, m] for m in MASSES] for c in cats}
+        ratios = {c: [v / ref if math.isfinite(ref) and ref > 0 else math.nan
+                      for v, ref in zip(curves[c], curves['Inclusive'])] for c in cats}
+        finite = [v for values in ratios.values() for v in values if math.isfinite(v)]
+        low, high = min([1.] + finite), max([1.] + finite)
+        margin = max(.02, .12 * (high - low))
+        peak = max((v for values in curves.values() for v in values if math.isfinite(v)), default=0)
+        yield mode, curves, ratios, 1.5 * peak if peak else 1., max(0., low-margin), high+margin
+
+
 def root_plots(rows, era, out):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         with (work/'plots.txt').open('w') as stream:
             print(era, file=stream)
-            for mode, cats in [('direct', DIRECT), ('additional', EXTRA)]:
-                peak = max((r[-1] for r in rows if r[1] in cats and math.isfinite(r[-1])), default=0)
-                print(mode, 1.5*peak if peak else 1., file=stream)
-                for cat in cats:
-                    print(cat, len(MASSES), file=stream)
-                    for r in rows:
-                        if r[1] == cat:
-                            print(r[0], r[-1], file=stream)
+            for mode, curves, ratios, ymax, low, high in plot_data(rows):
+                print(mode, ymax, low, high, file=stream)
+                for panel in (curves, ratios):
+                    for cat, points in panel.items():
+                        print(cat, len(MASSES), file=stream)
+                        for m, value in zip(MASSES, points):
+                            print(m, value, file=stream)
         run_root(work)
         for mode in ('direct', 'additional'):
             for ext in ('pdf', 'png'):
@@ -156,25 +168,33 @@ def render(rows, era, out, backend='python'):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    for mode, cats in [('direct', DIRECT), ('additional', EXTRA)]:
-        fig, ax = plt.subplots(figsize=(8, 5.6))
-        for cat, style in zip(cats, ('ko-', 'rs-', 'b^-', 'gv-')):
+    for mode, curves, ratios, ymax, low, high in plot_data(rows):
+        fig, (ax, ratio) = plt.subplots(2, 1, figsize=(8, 7.4), sharex=True,
+                                       gridspec_kw={'height_ratios': [3, 1]})
+        fig.subplots_adjust(left=.14, right=.97, top=.93, bottom=.11, hspace=.065)
+        ratio.axhline(1., color='black', linewidth=1, linestyle='--')
+        for cat, style in zip(curves, ('ko-', 'rs-', 'b^-', 'gv-')):
             label = r'$j_{\mu\mu}$ inclusive'
             if cat.startswith('Direct'):
                 label = r'$j_{\mu\mu}$ DeepJet ' + cat[6:]
             if cat.startswith('Additional'):
                 label += r' + $j_2$ DeepJet ' + cat[10:]
-            ax.plot(MASSES, [r[-1] for r in rows if r[1] == cat], style,
+            ax.plot(MASSES, curves[cat], style,
                     label=label, ms=5, lw=1.5)
-        ax.set(xlabel=r'$m_{Z^\prime}$ [GeV]', ylabel=r'Asimov significance $Z_A$', xlim=(9,73))
-        ax.set_ylim(bottom=0)
+            if cat != 'Inclusive':
+                ratio.plot(MASSES, ratios[cat], style, ms=4, lw=1.3)
+        ax.set(ylabel=r'Asimov significance $Z_A$', xlim=(9, 73), ylim=(0, ymax))
+        ratio.set(xlabel=r'$m_{Z^\prime}$ [GeV]', ylabel=r'$Z_A / Z_A^{\mathrm{incl.}}$',
+                  ylim=(low, high))
+        ratio.locator_params(axis='y', nbins=5)
+        fig.align_ylabels()
         ax.set_title('CMS  Simulation Internal', loc='left', fontweight='bold')
         ax.set_title(f'{era} (13 TeV)', loc='right')
-        ax.minorticks_on()
-        ax.tick_params(which='both', direction='in', top=True, right=True)
-        ax.legend(frameon=False, title='POG Medium muons' +
+        for panel in (ax, ratio):
+            panel.minorticks_on()
+            panel.tick_params(which='both', direction='in', top=True, right=True)
+        ax.legend(loc='upper right', frameon=False, title='POG Medium muons' +
                   (r', $\Delta R(j_{\mu\mu},j_2)>0.4$' if mode == 'additional' else ''))
-        fig.tight_layout()
         for ext in ('pdf', 'png'):
             fig.savefig(out / f'significance_{era}_{mode}.{ext}', dpi=180)
         plt.close(fig)
