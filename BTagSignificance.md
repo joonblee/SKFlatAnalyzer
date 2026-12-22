@@ -26,3 +26,14 @@ Both comparisons use the nominal OS POG Medium dimuon selection inside one tight
 Each histogram bin at integer mass h stores the weighted yield for 0.95 h < m(mumu) < 1.05 h. Windows can overlap. The expected counting significance is sqrt(2 ((S+B) ln(1+S/B) - S)) with known background and no systematic uncertainties. Nonpositive B or negative S gives NaN and a gap in the curve. Check the CSV for low MC statistics before interpreting large values.
 
 Outputs in plots/BTagSignificance include per-era direct and additional PDF/PNG plots and a CSV of all seven selections with individual yields.
+
+## Standalone ROOT backend
+
+If the Python scientific stack crashes, use the ROOT executable on PATH. This route uses only the Python standard library and two batch ROOT invocations. No job resubmission is needed.
+
+```bash
+python3 -u script/btag_significance.py --source skim --backend root \
+  --input "$base/Run2UL_v3_Run3_v13/NIsoMuon/BTagSignificance/$era"
+```
+
+Each input path is printed before opening it. The CSV is saved before drawing, using the same yield aggregation and significance formula for both backends.

@@ -4,6 +4,9 @@ import csv
 import math
 from pathlib import Path
 import re
+import subprocess
+import tempfile
+import shutil
 
 MASSES = (12, *range(15, 71, 5))
 WP = ('Tight', 'Medium', 'Loose')
@@ -59,28 +62,54 @@ def study_files(folder, groups, source):
     missing = [str(p) for p in files.values() if not p.is_file()]
     if missing:
         raise FileNotFoundError('Missing study files\n' + '\n'.join(missing))
-    print(f'Reading {len(files)} {source} files from {folder}')
+    print(f'Reading {len(files)} {source} files from {folder}', flush=True)
     return files
 
 
-def collect(folder, groups, source='auto'):
-    import uproot
-    files = study_files(folder, groups, source)
-    totals = {}
-    for group, names in groups.items():
-        masses = (group,) if isinstance(group, int) else MASSES
-        for name in names:
-            with uproot.open(files[name]) as root:
+def run_root(work):
+    macro = Path(__file__).resolve().with_name('btag_root.C')
+    subprocess.run(['root', '-l', '-b', '-q', str(macro)], cwd=work, check=True)
+
+
+def root_values(files):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work/'inputs.txt').write_text(''.join(str(p.absolute())+'\n' for p in files.values()))
+        (work/'categories.txt').write_text('\n'.join(CATEGORIES))
+        run_root(work)
+        with (work/'values.txt').open() as stream:
+            for name in files:
                 for cat in CATEGORIES:
-                    hist = root['BTagSignificance/'+cat]
-                    if list(hist.axis().edges()) != [i-.5 for i in range(72)]:
-                        raise ValueError(f'Wrong mass axis in {name}/{cat}')
-                    values = hist.values()
-                    for m in masses:
-                        if not math.isfinite(values[m]):
-                            raise ValueError(f'Invalid yield in {name}/{cat}/{m}')
-                        key = group, cat, m
-                        totals[key] = totals.get(key, 0.) + float(values[m])
+                    values = list(map(float, stream.readline().split()))
+                    if len(values) != 71:
+                        raise ValueError(f'Incomplete ROOT output for {name}/{cat}')
+                    yield name, cat, values
+
+
+def uproot_values(files):
+    import uproot
+    for name, path in files.items():
+        with uproot.open(path) as root:
+            for cat in CATEGORIES:
+                hist = root['BTagSignificance/'+cat]
+                if list(hist.axis().edges()) != [i-.5 for i in range(72)]:
+                    raise ValueError(f'Wrong mass axis in {name}/{cat}')
+                yield name, cat, hist.values()
+
+
+def collect(folder, groups, source='auto', backend='python'):
+    files = study_files(folder, groups, source)
+    reader = root_values if backend == 'root' else uproot_values
+    group_of = {name: group for group, names in groups.items() for name in names}
+    totals = {}
+    for name, cat, values in reader(files):
+        group = group_of[name]
+        masses = (group,) if isinstance(group, int) else MASSES
+        for m in masses:
+            if not math.isfinite(values[m]):
+                raise ValueError(f'Invalid yield in {name}/{cat}/{m}')
+            key = group, cat, m
+            totals[key] = totals.get(key, 0.) + float(values[m])
     rows = []
     for m in MASSES:
         for cat in CATEGORIES:
@@ -93,15 +122,40 @@ def collect(folder, groups, source='auto'):
     return rows
 
 
-def render(rows, era, out):
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
+def root_plots(rows, era, out):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        with (work/'plots.txt').open('w') as stream:
+            print(era, file=stream)
+            for mode, cats in [('direct', DIRECT), ('additional', EXTRA)]:
+                peak = max((r[-1] for r in rows if r[1] in cats and math.isfinite(r[-1])), default=0)
+                print(mode, 1.5*peak if peak else 1., file=stream)
+                for cat in cats:
+                    print(cat, len(MASSES), file=stream)
+                    for r in rows:
+                        if r[1] == cat:
+                            print(r[0], r[-1], file=stream)
+        run_root(work)
+        for mode in ('direct', 'additional'):
+            for ext in ('pdf', 'png'):
+                src = work / f'{mode}.{ext}'
+                if not src.stat().st_size:
+                    raise ValueError(f'Empty ROOT plot {src}')
+                shutil.copyfile(src, out / f'significance_{era}_{src.name}')
+
+
+def render(rows, era, out, backend='python'):
     out.mkdir(parents=True, exist_ok=True)
     with (out / f'significance_{era}.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(('mass_GeV','category','signal','ttbar','DY','QCD','background','ZA'))
         writer.writerows(rows)
+    print(f'Saved {out}/significance_{era}.csv', flush=True)
+    if backend == 'root':
+        return root_plots(rows, era, out)
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
     for mode, cats in [('direct', DIRECT), ('additional', EXTRA)]:
         fig, ax = plt.subplots(figsize=(8, 5.6))
         for cat, style in zip(cats, ('ko-', 'rs-', 'b^-', 'gv-')):
@@ -132,6 +186,8 @@ if __name__ == '__main__':
     parser.add_argument('--input', type=Path, help='study folder ending in the era name')
     parser.add_argument('--source', choices=('auto', 'skim', 'original'), default='auto',
                         help='select one file prefix for all samples (default: auto)')
+    parser.add_argument('--backend', choices=('python', 'root'), default='python',
+                        help='use standalone ROOT instead of uproot and matplotlib with --backend root')
     parser.add_argument('--out', type=Path, default=Path('plots/BTagSignificance'))
     args = parser.parse_args()
     groups = samples()
@@ -141,4 +197,4 @@ if __name__ == '__main__':
     elif not args.input or args.input.name not in ('2016preVFP','2016postVFP','2017','2018'):
         parser.error('Pass --list or --input /path/to/BTagSignificance/<era>')
     else:
-        render(collect(args.input, groups, args.source), args.input.name, args.out)
+        render(collect(args.input, groups, args.source, args.backend), args.input.name, args.out, args.backend)
